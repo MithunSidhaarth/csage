@@ -1,6 +1,6 @@
 # Session mode: how `csage run` works
 
-Reference for `csage run`. Everyday use, and mapping directories to accounts, are in the [README](../README.md#run-multiple-accounts-at-the-same-time-session-mode).
+Reference for `csage run`. To map a directory to an account, use `csage map <NUM|EMAIL> [PATH]`; `csage map` lists the mappings and `csage unmap [PATH]` removes one.
 
 ## What a launch does
 
@@ -21,7 +21,7 @@ API-key accounts cannot be run in session mode. Make one your default login with
 
 ## Profiles
 
-A profile lives in `sessions/<slot>-<email>/` under the [backup directory](../README.md#data-locations). The first `csage run` of an account creates it from the account's stored login, refreshing the token once so the session starts with a fresh one. Later launches reuse the profile after a local check that it is still signed in to the right account.
+A profile lives in `sessions/<slot>-<email>/` under the [backup directory](architecture.md#state-on-disk). The first `csage run` of an account creates it from the account's stored login, refreshing the token once so the session starts with a fresh one. Later launches reuse the profile after a local check that it is still signed in to the right account.
 
 On macOS, Claude Code keeps each profile's login in a Keychain item of its own, separate from the default login's.
 
@@ -98,7 +98,7 @@ A `csage run` that is still starting is not a running session yet. When it notic
 
 Inside a session's own terminal, the commands that change accounts or the default login refuse as well: `switch`, `add`, `add-token`, `login`, `remove`, `swap`, `move`, `alias` and `purge`. Run them from a normal terminal.
 
-If several machines share one home directory, see [Shared home directories](../README.md#data-locations): running sessions are found by local process id.
+Running sessions are found by local process id, so if several machines share one home directory, one machine does not see another's sessions.
 
 ## Environment
 

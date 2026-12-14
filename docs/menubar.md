@@ -1,6 +1,10 @@
 # Menu bar app (macOS): how it runs
 
-Reference for `csage menubar`. Installing it and everyday use are in the [README](../README.md#menu-bar-macos).
+Reference for `csage menubar`. It needs the `menubar` extra:
+
+```bash
+uv tool install --force 'csage[menubar] @ git+https://github.com/MithunSidhaarth/csage'
+```
 
 ## Lifecycle
 
@@ -15,7 +19,7 @@ csage menubar --foreground          # run attached to this terminal, for debuggi
 
 ## Auto-switch
 
-Enable *Settings → Auto-switch accounts* to run the same engine as [`csage auto`](../README.md#automatic-switching) in the background; it shares the `autoswitch.*` settings, so the menu bar and CLI stay in sync. Off until you turn it on: `csage menubar --auto-switch` turns it on from the terminal (`--no-auto-switch` off), and both that command and `--service-status` say which it is. The menu's first row says whether auto-switch is running, off, or stopped (click it to restart) and when usage was last refreshed; the title carries a ⚠ while a stopped engine waits for that click.
+Enable *Settings → Auto-switch accounts* to run the same engine as [`csage auto`](auto-switch.md) in the background; it shares the `autoswitch.*` settings, so the menu bar and CLI stay in sync. Off until you turn it on: `csage menubar --auto-switch` turns it on from the terminal (`--no-auto-switch` off), and both that command and `--service-status` say which it is. The menu's first row says whether auto-switch is running, off, or stopped (click it to restart) and when usage was last refreshed; the title carries a ⚠ while a stopped engine waits for that click.
 
 Open Claude Code sessions can pause after a switch until you answer Claude Code's account prompt; [Running alongside Claude Code](auto-switch.md#running-alongside-claude-code) has the setting that lets them carry on.
 
@@ -29,7 +33,7 @@ The plist lives at `~/Library/LaunchAgents/com.csage.menubar.plist` while Start 
 
 ## Upgrades
 
-`csage upgrade` restarts a running menu bar when the build changed; after an upgrade made some other way, the next `csage menubar` notices the old build and restarts it.
+`csage upgrade` only prints the command to run. After upgrading, the next `csage menubar` notices the old build and restarts it.
 
 ## Environment
 

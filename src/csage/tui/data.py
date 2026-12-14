@@ -15,10 +15,13 @@ from __future__ import annotations
 import contextlib
 import io
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Callable
+from typing import Callable, Iterator
+
+from textual.worker import get_current_worker
 
 from csage import oauth, printer, usage_store
 from csage.exceptions import ClaudeSwitchError
@@ -81,6 +84,32 @@ def run_action(fn: Callable[[], dict | None]) -> ActionResult:
     return ActionResult(
         True, buf.getvalue(), payload if isinstance(payload, dict) else None
     )
+
+
+# ---------------------------------------------------------------------------
+# Token scans (the transcript history can take a long time to read)
+# ---------------------------------------------------------------------------
+
+_SCAN_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def scan_turn() -> Iterator[bool]:
+    """One token scan at a time, called from a thread worker.
+
+    Reopening a screen, or a scan outlasting its refresh interval, would
+    otherwise read the same history in parallel. Yields False when the worker
+    was cancelled (screen left, or a newer refresh) and should not scan.
+    """
+    worker = get_current_worker()
+    while not _SCAN_LOCK.acquire(timeout=0.2):
+        if worker.is_cancelled:
+            yield False
+            return
+    try:
+        yield not worker.is_cancelled
+    finally:
+        _SCAN_LOCK.release()
 
 
 # ---------------------------------------------------------------------------

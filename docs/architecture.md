@@ -28,7 +28,7 @@ It works on the same files and Keychain items Claude Code uses, and takes Claude
 - `desktop.py`: behind `csage desktop`. Starts a copy of the Claude Desktop app per account on a data folder of its own and finds the running ones.
 - `usage_store.py`: `UsageStore`, the per-account usage table. `poll_policy.py` holds every polling number. `snapshot_source.py` is the read path for dashboards.
 - `oauth.py`: the token, usage and profile endpoints, the header probe, and the formatting of reset times. `subscription.py` reads the plan label; `pace.py` computes the weekly pace marker.
-- `transfer.py`: export and import. `settings.py`: `settings.json`. `migrations.py`: one-time data migrations. `update_check.py`: the PyPI version check.
+- `transfer.py`: export and import. `settings.py`: `settings.json`. `migrations.py`: one-time data migrations. `update_check.py`: install detection and upgrade instructions.
 
 **Storage and platform.** Leaf modules that the core calls.
 
@@ -56,7 +56,7 @@ It is one class of about 8,000 lines. The methods sit in roughly this order:
 
 ## State on disk
 
-Everything lives under the backup root (its location per platform is in the [README](../README.md#data-locations)).
+Everything lives under the backup root: `~/.csage-backup` on macOS and Windows, and `$XDG_DATA_HOME/csage` (by default `~/.local/share/csage`) on Linux and WSL.
 
 | Path | Owner | Holds |
 |---|---|---|
@@ -142,6 +142,6 @@ Read next: the module docstring of `autoswitch.py`. The rules as users see them 
 
 ## Tests
 
-`uv sync`, then `uv run pytest`. CI runs the same on Linux, macOS and Windows. Tests are mostly one file per module, `tests/test_<module>.py`.
+`uv sync`, then `uv run pytest`. Tests are mostly one file per module, `tests/test_<module>.py`.
 
 Tests cannot write the real account store: `tests/conftest.py` installs a process-wide guard that refuses any write under the real data paths, on top of the per-test temporary home.

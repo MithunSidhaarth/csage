@@ -57,7 +57,7 @@ Read in the app's code, not tried: a copy on its own data folder turns off the l
 
 ## Where the data is
 
-Each account's window has a folder in `desktop/` under the [backup directory](../README.md#data-locations), named after the account's email. It holds that window's sign-in, its list of conversations and the Claude Code the app downloads for its Code tab, which makes it several hundred megabytes.
+Each account's window has a folder in `desktop/` under the [backup directory](architecture.md#state-on-disk), named after the account's email. It holds that window's sign-in, its list of conversations and the Claude Code the app downloads for its Code tab, which makes it several hundred megabytes.
 
 The folder is deleted with its account by `csage remove`, which names it before asking, by `csage desktop N --delete`, and with everything else by `csage purge`. All three refuse while the window is open: quit that window first. On Windows a closed window still counts as open until you [quit the app](#on-windows). A window you open while `csage purge` is deleting waits, and is then not started. `csage swap` and `csage move` leave the folder with its account.
 

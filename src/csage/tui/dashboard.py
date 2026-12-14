@@ -31,6 +31,7 @@ from csage.models import AccountsSnapshot
 from csage import burn
 from csage.burn_view import compact
 from csage.usage_bars import Palette
+from csage.tui import data as tui_data
 from csage.tui.widgets import AccountCard, AccountItem, AccountsPanel, MenuItem
 
 if TYPE_CHECKING:
@@ -192,7 +193,8 @@ class DashboardScreen(Screen):
                 (a.email for a in (snap.accounts if snap else ()) if a.number == number),
                 "?",
             )
-            app.confirm_remove(number, email)
+            # Once removed, the submenu would go on listing it.
+            app.confirm_remove(number, email, lambda: self.call_later(self._pop_menu))
         elif action_id == "theme-menu":
             await self._push_menu("theme", self._theme_entries())
         elif action_id.startswith("theme:"):
@@ -255,7 +257,8 @@ class AccountListScreen(Screen):
         app = self.app
 
         def work() -> None:
-            totals = burn.slot_totals(app.switcher)
+            with tui_data.scan_turn() as wanted:
+                totals = burn.slot_totals(app.switcher) if wanted else {}
             if totals:
                 app.call_from_thread(self._show_burn, totals)
 
@@ -371,6 +374,9 @@ class WatchScreen(AccountListScreen):
 
     _WATCH_TITLE = "watching all accounts"
     _SELECT_TITLE = "switch to which account? · enter confirm · esc cancel"
+    # The list would otherwise be focused on arrival, taking the arrows and
+    # showing a cursor before ``s``.
+    AUTO_FOCUS = ""
 
     BINDINGS = [
         Binding("s", "toggle_select", "Switch"),
@@ -381,6 +387,8 @@ class WatchScreen(AccountListScreen):
         Binding("q", "app.quit", "Quit"),
         Binding("down,j", "nav_down", show=False),
         Binding("up,k", "nav_up", show=False),
+        Binding("pageup", "page('up')", show=False),
+        Binding("pagedown", "page('down')", show=False),
     ]
 
     def __init__(self) -> None:
@@ -389,7 +397,12 @@ class WatchScreen(AccountListScreen):
 
     def on_mount(self) -> None:
         self.watch(self.app, "refresh_status", self._on_refresh_status)
+        self.watch(  # the title's accent is baked in, so repaint it
+            self.app, "theme",
+            lambda _theme: self._on_refresh_status(self.app.refresh_status), init=False,
+        )
         self.query_one("#list-title", Static).update(self._title_text())
+        self.query_one("#accounts", ListView).can_focus = False  # nor by a click
         super().on_mount()
 
     def _title_text(self) -> Text | str:
@@ -430,6 +443,7 @@ class WatchScreen(AccountListScreen):
         self._selecting = on
         listview = self.query_one("#accounts", ListView)
         title = self.query_one("#list-title", Static)
+        listview.can_focus = on
         if on:
             snap = self.app.snapshot
             if snap is not None and snap.accounts:
@@ -447,7 +461,8 @@ class WatchScreen(AccountListScreen):
 
     def on_list_view_selected(self, event: ListView.Selected) -> None:
         if not self._selecting:
-            return  # e.g. a stray click while just watching
+            event.list_view.index = None  # a click: drop the cursor it brought
+            return
         item = event.item
         if isinstance(item, AccountItem):
             self.app.do_switch(item.number)
@@ -462,6 +477,10 @@ class WatchScreen(AccountListScreen):
             self._set_selecting(False)
         else:
             self.app.pop_screen()
+
+    def action_page(self, direction: str) -> None:
+        listview = self.query_one("#accounts", ListView)
+        getattr(listview, f"scroll_page_{direction}")(animate=False)
 
     def action_nav_down(self) -> None:
         listview = self.query_one("#accounts", ListView)

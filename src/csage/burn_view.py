@@ -5,11 +5,12 @@ from __future__ import annotations
 from datetime import date, datetime
 
 from rich import box
+from rich.cells import cell_len
 from rich.console import Group
 from rich.panel import Panel
 from rich.text import Text
 
-from csage import printer
+from csage import oauth, printer
 from csage.burn import UNKNOWN, account_key
 from csage.tokens import short_model
 from csage.usage_bars import Palette
@@ -105,6 +106,18 @@ def _spread(left: Text, right: Text, width: int) -> Text:
     return Text.assemble(left, " " * gap, right)
 
 
+def _flow(items: list[Text], width: int, sep: str = "") -> list[Text]:
+    """Pack ``items`` onto as few lines as hold them, never splitting one."""
+    lines = [Text()]
+    for item in items:
+        if lines[-1] and lines[-1].cell_len + len(sep) + cell_len(item.plain.rstrip()) > width:
+            lines.append(Text())
+        if lines[-1]:
+            lines[-1].append(sep)
+        lines[-1].append(item)
+    return lines
+
+
 def _header(summary: dict, palette: Palette, width: int, now: float) -> Panel:
     inner = width - 6
     total = summary["total"]
@@ -118,27 +131,26 @@ def _header(summary: dict, palette: Palette, width: int, now: float) -> Panel:
         Text(f"{total['all']['calls']:,} requests", style=muted),
     ]
     figure = big(compact(total["all"]["total"]), f"bold {accent}")
-    lines = [_spread(brand, stamp, inner), Text()]
-    lines += [Text.assemble(f, "   ", c) for f, c in zip(figure, caption)]
+    one_line = brand.cell_len + stamp.cell_len < inner
+    lines = [_spread(brand, stamp, inner)] if one_line else [brand, stamp]
     lines.append(Text())
-    spans = Text()
-    for label, key in (("today", "today"), ("7 days", "week"), ("30 days", "month")):
-        spans.append(f"{label} ", style=muted)
-        spans.append(compact(total[key]["total"]), style="bold")
-        spans.append("     ")
-    lines.append(spans)
+    if figure[0].cell_len + 3 + max(c.cell_len for c in caption) <= inner:
+        lines += [Text.assemble(f, "   ", c) for f, c in zip(figure, caption)]
+    else:  # too narrow to sit side by side
+        lines += figure + caption
+    lines.append(Text())
+    lines += _flow(
+        [Text.assemble((f"{label} ", muted), (compact(total[key]["total"]), "bold"), "     ")
+         for label, key in (("today", "today"), ("7 days", "week"), ("30 days", "month"))],
+        inner)
     lines.append(Text())
     series = SERIES["light" if palette is Palette.LIGHT else "dark"]
     lines.append(split_bar(
         [(total["all"][key], series[i + 1]) for i, (_, key) in enumerate(MIX)], inner, palette.track))
-    legend = Text()
-    for i, (label, key) in enumerate(MIX):
-        item = Text.assemble(("● ", series[i + 1]), (f"{label} ", muted), compact(total["all"][key]), "   ")
-        if legend.cell_len + item.cell_len > inner:
-            lines.append(legend)
-            legend = Text()
-        legend.append(item)
-    lines.append(legend)
+    lines += _flow(
+        [Text.assemble(("● ", series[i + 1]), (f"{label} ", muted), compact(total["all"][key]), "   ")
+         for i, (label, key) in enumerate(MIX)],
+        inner)
     return Panel(Group(*lines), box=box.ROUNDED, border_style=accent, padding=(0, 2), width=width)
 
 
@@ -151,16 +163,22 @@ def _daily(summary: dict, palette: Palette, width: int) -> Panel:
     axis = _spread(Text(_day(summary["days"][-drawn]), style=palette.muted),
                    Text("today", style=palette.muted), drawn * step)
     title = Text.assemble((f"last {drawn} days", f"bold {palette.foreground}"), ("  peak ", palette.muted),
-                          (compact(max(values, default=0)), palette.muted), (" a day", palette.muted))
+                          (compact(max(values[-drawn:], default=0)), palette.muted), (" a day", palette.muted))
     return Panel(Group(*lines, axis), title=title, title_align="left", box=box.ROUNDED,
                  border_style=palette.track, padding=(0, 2), width=width)
 
 
-def _limit_line(label: str, window: dict, palette: Palette, width: int, stale: bool) -> Text:
+def _limit_line(label: str, window: dict, palette: Palette, width: int, stale: bool,
+                now: float) -> Text:
     pct = window.get("pct")
     countdown = window.get("countdown")
     tail = f"resets in {countdown}" if countdown else ""
-    size = max(8, min(36, width - 34))
+    size = max(6, min(36, width - 34))
+    if oauth.window_reset_passed({"resets_at": window.get("resetsAt")}, now):
+        # The figure is for a window that has ended: unknown, as in ``list``.
+        pct, tail = None, "has reset"
+    elif 9 + size + 8 + len(tail) > width:
+        tail = f"in {countdown}"
     line = Text(f"{label:<9}", style=palette.muted)
     if pct is None:
         line.append("▇" * size, style=palette.track)
@@ -175,15 +193,15 @@ def _limit_line(label: str, window: dict, palette: Palette, width: int, stale: b
 
 def _card(title: Text, badge: Text, color: str, account: dict | None, usage: dict | None,
           stale: bool, note: str, share: float, palette: Palette, width: int,
-          hint: str = "") -> Panel:
+          now: float, hint: str = "") -> Panel:
     inner = width - 6
     lines: list[Text] = []
     if usage:
         for label, key in (("5 hour", "fiveHour"), ("weekly", "sevenDay")):
             if key in usage:
-                lines.append(_limit_line(label, usage[key], palette, inner, stale))
+                lines.append(_limit_line(label, usage[key], palette, inner, stale, now))
         for scoped in usage.get("scoped", []):
-            lines.append(_limit_line(str(scoped["name"])[:8], scoped, palette, inner, stale))
+            lines.append(_limit_line(str(scoped["name"])[:8], scoped, palette, inner, stale, now))
     if note:
         lines.append(Text(note, style=palette.sev_warn))
     if lines:
@@ -191,24 +209,29 @@ def _card(title: Text, badge: Text, color: str, account: dict | None, usage: dic
     if account is None:
         lines.append(Text("no tokens recorded on this computer yet", style=palette.muted))
     else:
-        cell = max(10, inner // 4)
+        per_row = 4 if inner >= 40 else 2
+        cell = max(10, inner // per_row)
         spans = (("today", "today"), ("7 days", "week"), ("30 days", "month"), ("all time", "all"))
-        lines.append(Text("".join(f"{label:<{cell}}" for label, _ in spans), style=palette.muted))
-        lines.append(Text("".join(f"{compact(account[key]['total']):<{cell}}" for _, key in spans), style="bold"))
+        for i in range(0, len(spans), per_row):
+            row = spans[i:i + per_row]
+            lines.append(Text("".join(f"{label:<{cell}}" for label, _ in row), style=palette.muted))
+            lines.append(Text("".join(f"{compact(account[key]['total']):<{cell}}" for _, key in row), style="bold"))
         lines.append(Text.assemble(
             bar(share, max(8, min(36, inner - 24)), color, palette.track),
             (f"  {share:.0f}% of all burn", palette.muted)))
         totals = account["all"]
-        detail = Text("  ·  ".join(
-            f"{label} {compact(totals[key])}" for label, key in
-            (("in", "input"), ("out", "output"), ("cache read", "cache_read"), ("write", "cache_write"))
-        ), style=palette.muted)
-        lines.append(detail)
+        lines += _flow(
+            [Text(f"{label} {compact(totals[key])}", style=palette.muted) for label, key in
+             (("in", "input"), ("out", "output"), ("cache read", "cache_read"), ("write", "cache_write"))],
+            inner, "  ·  ")
         if account.get("assigned"):
             lines.append(Text(f"includes {compact(account['assigned'])} you assigned",
                               style=palette.muted))
     if hint:
         lines.append(Text(hint, style=palette.accent))
+    if title.cell_len > inner:  # too long for the edge: never cut an email
+        lines.insert(0, title)
+        title = None
     return Panel(Group(*lines), title=title, title_align="left", subtitle=badge,
                  subtitle_align="right", box=box.ROUNDED, border_style=color,
                  padding=(0, 2), width=width)
@@ -232,7 +255,7 @@ def _months(summary: dict, palette: Palette, width: int) -> Panel:
 
 def render(summary: dict, rows: list[dict], palette: Palette, width: int, now: float) -> Group:
     """``rows`` are the accounts of ``csage list --json``."""
-    width = max(60, min(width, 92))
+    width = max(40, min(width, 92))
     series = SERIES["light" if palette is Palette.LIGHT else "dark"]
     everything = summary["total"]["all"]["total"] or 1
     parts: list = [_header(summary, palette, width, now), _daily(summary, palette, width)]
@@ -257,7 +280,7 @@ def render(summary: dict, rows: list[dict], palette: Palette, width: int, now: f
         status = row.get("usageStatus", "ok")
         note = "" if status == "ok" else f"limits: {status.replace('_', ' ')}" + (" (showing last read)" if stale else "")
         share = account["all"]["total"] / everything * 100 if account else 0.0
-        parts.append(_card(title, badge, color, account, usage, stale, note, share, palette, width))
+        parts.append(_card(title, badge, color, account, usage, stale, note, share, palette, width, now))
     for key, account in summary["accounts"].items():
         if key in seen:
             continue
@@ -265,10 +288,10 @@ def render(summary: dict, rows: list[dict], palette: Palette, width: int, now: f
         hint = "yours? credit it:  csage burn --assign NUM" if key == UNKNOWN and rows else ""
         parts.append(_card(Text(f"○ {name}", style=palette.muted), Text(), palette.muted, account,
                            None, False, "", account["all"]["total"] / everything * 100, palette, width,
-                           hint))
+                           now, hint))
     if not rows:
         parts.append(Text("  No accounts yet. Add the current login with:  csage add", style=palette.accent))
-    models = "   ".join(f"{short_model(m)} {n / everything * 100:.0f}%" for m, n in list(summary["models"].items())[:4])
+    models = "   ".join(f"{short_model(m)} {n / everything * 100:.0f}%" for m, n in list(summary["models"].items())[:4] if n)
     if models:
         parts.append(Text(f"  models  {models}", style=palette.muted))
     parts.append(Text("  Tokens: Claude Code on this computer only. Limits: your whole account.", style="dim"))

@@ -1530,6 +1530,10 @@ class SessionManager:
                 env=_probe_env(session_dir),
                 capture_output=True,
                 text=True,
+                # claude writes UTF-8; the Windows code page cannot decode all
+                # of it (an organization name can be anything).
+                encoding="utf-8",
+                errors="replace",
                 timeout=_AUTH_STATUS_TIMEOUT,
             )
         except subprocess.TimeoutExpired:

@@ -74,7 +74,10 @@ def _store(db: sqlite3.Connection, ledger: tokens.Ledger, account_of) -> None:
         # What a transcript shows outranks what was assigned by hand.
         "account = CASE WHEN account = '' OR (claimed = 1 AND excluded.account != '') "
         "THEN excluded.account ELSE account END, "
-        "claimed = CASE WHEN excluded.account != '' THEN 0 ELSE claimed END",
+        "claimed = CASE WHEN excluded.account != '' THEN 0 ELSE claimed END "
+        # Rows that would not change are not rewritten: this runs every 30s.
+        "WHERE excluded.output > output OR (excluded.account != '' "
+        "AND (account = '' OR claimed = 1))",
         [
             (
                 _request_id(r), r.ts, account_of(r), r.model or "?",
@@ -115,36 +118,53 @@ def collect(backup_dir: Path, accounts: dict, current: str | None) -> None:
     known = "\n".join(sorted(
         f"{uuid}|{by_slot[slot]}" for (uuid, _org), slot in logins.items()))
     with closing(_connect(db_path)) as db, db:
+        meta = dict(db.execute("SELECT key, value FROM meta"))
         # A new account may own old sessions, so read every transcript again.
-        seen = db.execute("SELECT value FROM meta WHERE key = 'logins'").fetchone()
-        rescan = seen is None or seen[0] != known
+        rescan = meta.get("logins") != known
         if rescan:
             for cache in (backup_dir / "cache").glob("burn_ledger*.json"):
-                cache.unlink(missing_ok=True)
-            db.execute("INSERT OR REPLACE INTO meta VALUES ('logins', ?)", (known,))
-        retention = float("inf") if rescan else _PARSE_RETENTION_S
+                try:
+                    cache.unlink(missing_ok=True)
+                except OSError:  # Windows: another csage has it open
+                    known = meta.get("logins")  # so the next run tries again
+        # Reach back to the last read, however long ago: anything newer than
+        # that has not been stored yet.
+        started = time.time()
+        if rescan or "collected" not in meta:
+            retention = float("inf")
+        else:
+            retention = _PARSE_RETENTION_S + max(0.0, started - float(meta["collected"]))
 
         ledger = tokens.Ledger(
             backup_dir, cache_name="burn_ledger.json", retention_s=retention
         )
         ledger.refresh(force=True)
         pinned = ledger._own_login_sessions(current, logins)
+        # Re-adding or removing an account must not move this later.
+        tracked_since = min(
+            tracked_since,
+            float(meta.get("tracked_since", "inf")),
+            *(ts for ts, _from, _to in ledger._switches[:1]),
+        )
 
         def account_of(request) -> str:
             owner, org = (ledger._sessions.get(request.session) or [None, None])[:2]
             owner_slot = logins.get((owner, org or "")) if owner else None
             if request.sent_ts < tracked_since:
                 return by_slot.get(owner_slot or "", UNKNOWN)
-            return by_slot.get(ledger._account_for(request, current, pinned), UNKNOWN)
+            return by_slot.get(ledger._lasting_account(request, current, pinned), UNKNOWN)
 
         _store(db, ledger, account_of)
+        db.commit()  # do not keep other csage processes waiting while we read
 
         # `csage run --no-share-history` keeps transcripts in its own profile.
         sessions = backup_dir / "sessions"
         for profile in sorted(sessions.iterdir()) if sessions.is_dir() else []:
             projects = profile / "projects"
-            if projects.is_symlink() or not projects.is_dir():
-                continue  # shared history: already read above
+            # A link is shared history, already read above. On Windows it is a
+            # junction, which is_symlink() does not report.
+            if not projects.is_dir() or projects.resolve() != profile.resolve() / "projects":
+                continue
             identity = read_session_identity(profile)
             own = account_key(*identity) if identity else UNKNOWN
             isolated = tokens.Ledger(
@@ -154,6 +174,13 @@ def collect(backup_dir: Path, accounts: dict, current: str | None) -> None:
             )
             isolated.refresh(force=True)
             _store(db, isolated, lambda _request: own)
+            db.commit()
+
+        done = {"collected": started, "tracked_since": tracked_since}
+        if known is not None:
+            done["logins"] = known
+        db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                       [(key, str(value)) for key, value in done.items()])
 
 
 def assign(backup_dir: Path, account: str, since: float = 0.0,

@@ -260,8 +260,10 @@ _SWITCH_LINE = re.compile(
 # (see Ledger._in_todays_slot_numbers).
 _RENUMBER_LINE = re.compile(
     r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),(\d+) - \w+ - "
-    r"(?:Moved slot: |Swapped slots: |Removed account )"
+    r"(?:Moved slot: |Swapped slots: |Removed account )(.*)"
 )
+# The slot numbers in the rest of such a line: the first, and any after an arrow.
+_RENUMBERED_SLOTS = re.compile(r"^(\d+)|> (\d+)")
 
 
 class _Request(NamedTuple):
@@ -494,6 +496,8 @@ class Ledger:
         self._switches: list[tuple[float, str, str]] = []
         # Times of every logged slot renumbering (move, swap, remove), sorted.
         self._renumbers: list[float] = []
+        # The same lines with the slot numbers each one touched.
+        self._renumbered: list[tuple[float, set[str]]] = []
 
         self._load_cache()
 
@@ -554,6 +558,12 @@ class Ledger:
         except OSError as e:
             # The ledger is a cache. Losing it means a rescan next time.
             _logger.debug("token ledger save failed: %s", e)
+            # Windows refuses the replace while another process reads the
+            # cache. Do not leave a copy of the ledger behind each time.
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
         finally:
             os.umask(old_umask)
 
@@ -860,6 +870,7 @@ class Ledger:
 
         switches: list[tuple[float, str, str]] = []
         renumbers: list[float] = []
+        renumbered: list[tuple[float, set[str]]] = []
         for log_file in log_files:
             try:
                 with open(log_file, encoding="utf-8", errors="replace") as fh:
@@ -868,6 +879,8 @@ class Ledger:
                         if renumber:
                             when = datetime.strptime(renumber.group(1), "%Y-%m-%d %H:%M:%S")
                             renumbers.append(when.timestamp() + int(renumber.group(2)) / 1000)
+                            found = _RENUMBERED_SLOTS.findall(renumber.group(3))
+                            renumbered.append((renumbers[-1], {a or b for a, b in found}))
                             continue
                         match = _SWITCH_LINE.match(line)
                         if not match:
@@ -880,8 +893,10 @@ class Ledger:
         # Normally already in order. Sorting guards against a clock change.
         switches.sort()
         renumbers.sort()
+        renumbered.sort(key=lambda entry: entry[0])
         self._switches = switches
         self._renumbers = renumbers
+        self._renumbered = renumbered
 
     # -- queries ----------------------------------------------------------
 
@@ -961,6 +976,27 @@ class Ledger:
         if request.session in pinned:
             return pinned[request.session]
         return self.account_at(request.sent_ts, current) or "?"
+
+    def _lasting_account(
+        self, request: _Request, current: str | None, pinned: dict[str, str]
+    ) -> str:
+        """:meth:`_account_for`, for a credit that is stored for good.
+
+        ``"?"`` where the slot number it rests on was moved, swapped or removed
+        since the switch that named it, so it may mean another account today.
+        """
+        slot = self._account_for(request, current, pinned)
+        if request.session in pinned or not self._switches:
+            return slot
+        i = bisect.bisect_right(
+            self._switches, (request.sent_ts, chr(0x10FFFF), chr(0x10FFFF)))
+        named = self._switches[max(i - 1, 0)][0]
+        touched = [ts for ts, slots in self._renumbered if ts > named and slot in slots]
+        if not touched:
+            return slot
+        if i == len(self._switches) and request.sent_ts > touched[-1]:
+            return current or "?"  # the live login, in today's numbers
+        return "?"
 
     def _just_after_switch(self, ts: float) -> bool:
         """Was ``ts`` within :data:`UNCERTAIN_AFTER_SWITCH_S` after a switch?

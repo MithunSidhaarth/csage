@@ -23,6 +23,10 @@ Screen {
 
 /* -- dashboard menu ----------------------------------------------------------- */
 
+#menu {
+    min-height: 4; /* short windows scroll the screen rather than lose the menu */
+}
+
 #menu-title {
     height: 1;
     margin-top: 1;
@@ -228,4 +232,6 @@ AddTokenModal Input {
 #burn-scroll {
     padding: 1 2 0 2;
     scrollbar-size-vertical: 1;
+    /* The body is drawn to its width, which must not shrink under it. */
+    scrollbar-gutter: stable;
 }

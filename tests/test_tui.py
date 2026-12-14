@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import re
 import sys
 import threading
 import time
@@ -2097,3 +2098,128 @@ class TestBurnScreen:
             await pilot.press("b")
             await pilot.pause()
             assert isinstance(app.screen, BurnScreen)
+
+
+@pytest.mark.asyncio
+class TestScreenRegressions:
+    async def test_toasts_and_confirmations_keep_brackets(self, tmp_path):
+        from textual.widgets import Static
+        from textual.widgets._toast import Toast
+
+        from csage.tui.modals import ConfirmModal
+
+        app = make_app(FakeSwitcher([make_account("1", active=True)], tmp_path))
+        async with app.run_test(size=(100, 30), notifications=True) as pilot:
+            await settle(pilot)
+            app.notify("bad [/x] tag [Org Name]", timeout=30)
+            await pilot.pause()
+            assert "bad [/x] tag [Org Name]" in str(app.screen.query_one(Toast).render())
+            app.push_screen(ConfirmModal("Overwrite [Org Name] [/x]?"))
+            await pilot.pause()
+            body = app.screen.query_one(".modal-body", Static)
+            assert str(body.render()) == "Overwrite [Org Name] [/x]?"
+
+    async def test_burn_error_with_brackets_is_shown(self, tmp_path, monkeypatch):
+        from textual.widgets import Static
+
+        def fail(*_args):
+            raise RuntimeError("bad [/x] tag")
+
+        monkeypatch.setattr("csage.burn.gather", fail)
+        app = make_app(FakeSwitcher([make_account("1", active=True)], tmp_path))
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.press("b")
+            await settle(pilot)
+            body = app.screen.query_one("#burn-body", Static)
+            assert "bad [/x] tag" in str(body.render())
+
+    async def test_reopening_burn_does_not_scan_in_parallel(self, tmp_path, monkeypatch):
+        release = threading.Event()
+        running, seen = [], []
+
+        def slow(*_args):
+            running.append(1)
+            seen.append(len(running))
+            release.wait(5)
+            running.pop()
+            raise RuntimeError("nothing to draw")
+
+        monkeypatch.setattr("csage.burn.gather", slow)
+        app = make_app(FakeSwitcher([make_account("1", active=True)], tmp_path))
+        async with app.run_test(size=(100, 30)) as pilot:
+            for _ in range(3):
+                await pilot.press("b")
+                await pilot.pause(0.1)
+                await pilot.press("escape")
+                await pilot.pause(0.1)
+            await pilot.press("b")
+            await pilot.pause(0.5)
+            release.set()
+            await settle(pilot)
+        # The one left behind, then the screen now open; the others never ran.
+        assert seen == [1, 1]
+
+    async def test_burn_body_fits_beside_its_scrollbar(self, tmp_path, monkeypatch):
+        from csage import burn
+        from textual.containers import VerticalScroll
+        from textual.widgets import Static
+
+        summary = burn.summarise(tmp_path, 42)
+        rows = [{"number": n, "email": f"user{n}@example.com"} for n in (1, 2, 3, 4)]
+
+        def gather(*_args):
+            time.sleep(0.3)  # after the screen's first layout, as a real scan is
+            return summary, rows
+
+        monkeypatch.setattr("csage.burn.gather", gather)
+        app = make_app(FakeSwitcher([make_account("1", active=True)], tmp_path))
+        async with app.run_test(size=(80, 20)) as pilot:
+            await settle(pilot)
+            await pilot.press("b")
+            await settle(pilot)
+            assert app.screen.query_one("#burn-scroll", VerticalScroll).max_scroll_y
+            body = app.screen.query_one("#burn-body", Static)
+            # The header's first row ends in the time; drawn a column too
+            # wide, the time wraps onto the next row.
+            assert re.search(r"\d\d:\d\d +│$", body.render_line(1).text.rstrip())
+
+    async def test_watch_arrows_show_no_cursor_until_s(self, tmp_path):
+        from textual.widgets import ListView
+
+        app = make_app(FakeSwitcher(
+            [make_account(n, active=n == 2) for n in (1, 2)], tmp_path))
+        async with app.run_test(size=(100, 30)) as pilot:
+            await settle(pilot)
+            await pilot.press("w")
+            await settle(pilot)
+            listview = app.screen.query_one("#accounts", ListView)
+            await pilot.press("down", "up", "pagedown")
+            await pilot.pause()
+            assert listview.index is None
+            await pilot.click("AccountItem")
+            await pilot.pause()
+            assert listview.index is None and app.screen.focused is None
+
+    async def test_remove_leaves_the_submenu(self, tmp_path):
+        from csage.tui.widgets import MenuItem
+
+        fake = FakeSwitcher(
+            [make_account(n, active=n == 1) for n in (1, 2)], tmp_path)
+        app = make_app(fake)
+        async with app.run_test(size=(100, 30)) as pilot:
+            await settle(pilot)
+            await menu_select(pilot, "remove-menu")
+            await menu_select(pilot, "remove:2")
+            await pilot.press("y")
+            await settle(pilot)
+            actions = [i.action_id for i in app.screen.query(MenuItem)]
+            assert "switch" in actions and "remove:2" not in actions
+
+    async def test_short_window_keeps_the_menu(self, tmp_path):
+        from textual.widgets import ListView
+
+        app = make_app(FakeSwitcher(
+            [make_account(n, active=n == 1) for n in (1, 2, 3, 4)], tmp_path))
+        async with app.run_test(size=(80, 12)) as pilot:
+            await settle(pilot)
+            assert app.screen.query_one("#menu", ListView).size.height >= 3

@@ -43,6 +43,21 @@ def test_dir_is_created_on_first_log(tmp_path: Path):
             logger.removeHandler(handler)
 
 
+def test_log_file_is_utf8_whatever_the_locale(tmp_path: Path):
+    """On Windows the locale's code page cannot hold every account name."""
+    logger = setup_logging(tmp_path)
+    try:
+        assert logger.handlers[0].encoding == "utf-8"
+        logger.info("Zo\u00eb \u2192 org")
+        logger.handlers[0].flush()
+        text = (tmp_path / "csage.log").read_bytes().decode("utf-8")
+        assert "Zo\u00eb \u2192 org" in text
+    finally:
+        for handler in logger.handlers[:]:
+            handler.close()
+            logger.removeHandler(handler)
+
+
 def test_debug_adds_console_handler(tmp_path: Path):
     log_dir = tmp_path / "dbg"
     logger = setup_logging(log_dir, debug=True)

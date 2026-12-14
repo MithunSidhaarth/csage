@@ -47,6 +47,10 @@ def setup_logging(log_dir: Path, debug: bool = False) -> logging.Logger:
         maxBytes=1024 * 1024,  # 1MB
         backupCount=3,
         delay=True,
+        # Not the locale's code page (cp1252 on Windows): a name it cannot
+        # hold would print "--- Logging error ---", and tokens.py and the
+        # menu bar read this file back as UTF-8.
+        encoding="utf-8",
     )
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(

@@ -465,6 +465,15 @@ class TestCLI:
         )
         assert "upgrade " in result.stdout
 
+    def test_upgrade_prints_the_readme_command(self, capsys):
+        """`csage upgrade` and the README must name the same command."""
+        from csage.update_check import run_self_upgrade
+
+        assert run_self_upgrade() == 0
+        command = capsys.readouterr().out.splitlines()[1].strip()
+        readme = Path(__file__).resolve().parent.parent / "README.md"
+        assert command in readme.read_text(encoding="utf-8")
+
     def test_upgrade_dispatches_without_constructing_switcher(self):
         """--upgrade should call run_self_upgrade and skip switcher init."""
         with patch("csage.cli.ClaudeAccountSwitcher") as switcher_cls, \
@@ -1068,7 +1077,8 @@ class TestCLI:
 
         monkeypatch.setattr(importlib.util, "find_spec", lambda name: None)
         monkeypatch.setattr("csage.update_check._detect_install_method", lambda: "uv")
-        assert "uv tool install --force 'csage[menubar]'" in cli._menubar_extra_missing()
+        spec = "'csage[menubar] @ git+https://github.com/MithunSidhaarth/csage'"
+        assert f"uv tool install --force {spec}" in cli._menubar_extra_missing()
         monkeypatch.setattr("csage.update_check._detect_install_method", lambda: "pipx")
         assert "pipx install --force" in cli._menubar_extra_missing()
         monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())

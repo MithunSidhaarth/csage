@@ -860,6 +860,22 @@ class TestIsSessionValid:
     def test_valid(self, manager, tmp_path, monkeypatch, valid_payload):
         assert self.check(manager, tmp_path, monkeypatch, valid_payload)
 
+    def test_probe_output_is_read_as_utf8(
+        self, manager, tmp_path, monkeypatch, valid_payload
+    ):
+        """The Windows code page cannot decode every organization name."""
+        seen = {}
+
+        def run(*a, **k):
+            seen.update(k)
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps(valid_payload), stderr=""
+            )
+
+        monkeypatch.setattr(session_mod.subprocess, "run", run)
+        assert manager._is_session_valid(tmp_path, ACCOUNT_EMAIL, ORG_UUID)
+        assert seen["encoding"] == "utf-8"
+
     def test_rejects_api_key_auth(self, manager, tmp_path, monkeypatch, valid_payload):
         valid_payload["authMethod"] = "apiKey"
         assert not self.check(manager, tmp_path, monkeypatch, valid_payload)

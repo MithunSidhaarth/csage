@@ -234,8 +234,9 @@ def ide_short_name(ide_name: str) -> str:
 
 def abbreviate_path(path: str) -> str:
     """Replace the user's home directory prefix with ~."""
-    home = str(Path.home())
-    if path.startswith(home):
+    home = str(Path.home()).rstrip("/\\")
+    # Whole components only: a neighbour such as ``<home>-work`` is not inside.
+    if path == home or path.startswith((home + "/", home + "\\")):
         return "~" + path[len(home):]
     return path
 

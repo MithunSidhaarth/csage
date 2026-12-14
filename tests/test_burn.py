@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from rich.console import Console
 
-from csage import burn, burn_view
+from csage import burn, burn_view, cli, fsutil, paths
 from csage.usage_bars import Palette
 
 
@@ -159,3 +162,137 @@ def test_months_include_unknown_history_and_quiet_months(temp_home, tmp_path):
 
     assert list(summary["accounts"]) == [burn.UNKNOWN]
     assert summary["months"] == {"2026-08": 361, "2026-09": 0, "2026-10": 0, "2026-11": 361}
+
+
+def _total(backup) -> dict:
+    return {key: row["all"]["total"] for key, row in burn.summarise(backup)["accounts"].items()}
+
+
+A, B = burn.account_key("a@x.com", ""), burn.account_key("b@x.com", "")
+
+
+def test_a_windows_junction_to_shared_history_is_not_read_as_the_profiles_own(
+        temp_home, tmp_path, monkeypatch):
+    now = datetime.now(timezone.utc)
+    _transcript(temp_home, "s1", "m1", now - timedelta(days=60), "stranger")
+    profile = tmp_path / "sessions" / "2-b"
+    profile.mkdir(parents=True)
+    (profile / ".claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "b@x.com"}}))
+    fsutil.make_dir_link(temp_home / ".claude" / "projects", profile / "projects")
+    # is_symlink() is False for a junction.
+    monkeypatch.setattr(type(profile), "is_symlink", lambda self: False)
+
+    burn.collect(tmp_path, _accounts(now), "1")
+
+    assert _total(tmp_path) == {burn.UNKNOWN: 361}
+
+
+def test_nothing_is_lost_when_csage_is_not_run_for_longer_than_the_cache_keeps(
+        temp_home, tmp_path):
+    now = datetime.now(timezone.utc)
+    accounts = _accounts(now - timedelta(days=90))
+    burn.collect(tmp_path, accounts, "1")
+    with sqlite3.connect(tmp_path / burn.DB_NAME) as db:
+        db.execute("UPDATE meta SET value = ? WHERE key = 'collected'",
+                   (str((now - timedelta(days=60)).timestamp()),))
+    path = _transcript(temp_home, "s1", "m1", now - timedelta(days=50), "ua")
+    old = (now - timedelta(days=50)).timestamp()
+    os.utime(path, (old, old))
+
+    burn.collect(tmp_path, accounts, "1")
+
+    assert _total(tmp_path) == {A: 361}
+
+
+def test_adding_an_account_again_does_not_move_when_tracking_began(temp_home, tmp_path):
+    now = datetime.now(timezone.utc)
+    burn.collect(tmp_path, _accounts(now - timedelta(days=10)), "1")
+    _transcript(temp_home, "s1", "m1", now - timedelta(days=5), "stranger")
+
+    burn.collect(tmp_path, _accounts(now), "1")  # `csage add` resets "added"
+
+    assert _total(tmp_path) == {A: 361}
+
+
+def _log(backup, when: datetime, text: str) -> None:
+    stamp = when.astimezone().strftime("%Y-%m-%d %H:%M:%S,000")
+    with open(backup / "csage.log", "a", encoding="utf-8") as fh:
+        fh.write(f"{stamp} - INFO - {text}\n")
+
+
+def test_a_swapped_slot_number_is_not_credited_to_its_new_holder(temp_home, tmp_path):
+    now = datetime.now(timezone.utc)
+    accounts = _accounts(now - timedelta(days=9))
+    _log(tmp_path, now - timedelta(days=8), "Switched from account 2 to 1")
+    _transcript(temp_home, "s1", "m1", now - timedelta(days=3), "stranger")
+    _log(tmp_path, now - timedelta(days=2),
+         "Swapped slots: 1 (b@x.com) <-> 2 (a@x.com)")
+    # The active account is now number 2: a new request is still its own.
+    _transcript(temp_home, "s2", "m2", now - timedelta(days=1), "stranger", out=50)
+
+    burn.collect(tmp_path, accounts, "2")
+
+    assert _total(tmp_path) == {burn.UNKNOWN: 361, B: 371}
+
+
+def test_removing_another_account_keeps_the_switch_log_usable(temp_home, tmp_path):
+    now = datetime.now(timezone.utc)
+    _log(tmp_path, now - timedelta(days=8), "Switched from account 2 to 1")
+    _transcript(temp_home, "s1", "m1", now - timedelta(days=3), "stranger")
+    _log(tmp_path, now - timedelta(days=2), "Removed account 3: c@x.com")
+
+    burn.collect(tmp_path, _accounts(now - timedelta(days=9)), "1")
+
+    assert _total(tmp_path) == {A: 361}
+
+
+def test_a_database_without_the_newer_columns_is_migrated(temp_home, tmp_path):
+    with sqlite3.connect(tmp_path / burn.DB_NAME) as db:
+        db.execute("CREATE TABLE requests (id TEXT PRIMARY KEY, ts REAL, account TEXT, "
+                   "model TEXT, input INTEGER, cache_read INTEGER, cache_write INTEGER, "
+                   "output INTEGER)")
+        db.execute("INSERT INTO requests VALUES ('old', 1e9, '', 'm', 1, 2, 3, 4)")
+
+    burn.collect(tmp_path, _accounts(datetime.now(timezone.utc)), "1")
+
+    assert _total(tmp_path) == {burn.UNKNOWN: 10}
+
+
+def test_a_ledger_cache_held_open_elsewhere_delays_the_rescan(temp_home, tmp_path, monkeypatch):
+    now = datetime.now(timezone.utc)
+    _transcript(temp_home, "s1", "m1", now - timedelta(days=60), "ub")
+    accounts = _accounts(now - timedelta(days=1))
+    burn.collect(tmp_path, {"1": accounts["1"]}, "1")
+
+    def locked(self, missing_ok=False):
+        raise PermissionError("in use")  # what Windows says
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(tmp_path), "unlink", locked)
+        burn.collect(tmp_path, accounts, "1")
+    burn.collect(tmp_path, accounts, "1")
+
+    assert _total(tmp_path) == {B: 361}
+
+
+@pytest.mark.parametrize("argv", [
+    ["--since", "2026-01-01"],
+    ["--assign", "1", "--since", "2026-05-01", "--before", "2026-04-01"],
+    ["--assign", "1", "--before", "not-a-date"],
+])
+def test_bad_burn_dates_are_usage_errors(temp_home, argv):
+    with pytest.raises(SystemExit) as stop:
+        cli._burn_command(argv)
+    assert stop.value.code == 2
+
+
+def test_a_damaged_database_is_an_error_message_not_a_traceback(temp_home, capsys):
+    backup = paths.get_backup_root()
+    backup.mkdir(parents=True, exist_ok=True)
+    (backup / burn.DB_NAME).write_bytes(b"not a database" * 100)
+
+    with pytest.raises(SystemExit) as stop:
+        cli._burn_command(["--json"])
+
+    assert stop.value.code == 1
+    assert "not a database" in capsys.readouterr().err

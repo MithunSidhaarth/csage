@@ -116,9 +116,8 @@ class RunSettings:
 
 @dataclass(frozen=True)
 class UpdateSettings:
-    """Update notification (``updates`` section). ``check`` turns the daily
-    PyPI lookup behind the "newer version available" hint on or off;
-    ``csage upgrade`` works either way."""
+    """Update notification (``updates`` section). csage makes no update check,
+    so ``check`` changes nothing; it is kept so existing files stay valid."""
 
     check: bool = True
 
@@ -260,7 +259,7 @@ SETTING_SPECS: dict[str, SettingSpec] = {
         ),
         SettingSpec(
             "updates", "check", "check", "bool",
-            help="Check PyPI once a day and print a hint when a newer release exists",
+            help="No effect: csage does not check for updates",
         ),
         SettingSpec(
             "usage", "headerProbe", "header_probe", "bool",

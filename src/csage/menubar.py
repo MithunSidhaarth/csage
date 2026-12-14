@@ -716,20 +716,20 @@ def framework_build_warning(
     if major is None or major < MIN_AFFECTED_MACOS:
         return None
 
+    from csage.update_check import MENUBAR_SPEC
+
     if install_method is None:
         from csage.update_check import _detect_install_method
 
         install_method = _detect_install_method()
 
     if install_method == "uv":
-        remedy = (
-            "  uv tool install --managed-python --force 'csage[menubar]'"
-        )
+        remedy = f"  uv tool install --managed-python --force {MENUBAR_SPEC}"
     elif install_method == "pipx":
         remedy = (
             "  Reinstall against a non-framework interpreter, e.g. one from "
             "`uv python install 3.13`:\n"
-            "  pipx install --force --python <that python> 'csage[menubar]'"
+            f"  pipx install --force --python <that python> {MENUBAR_SPEC}"
         )
     else:
         remedy = (
@@ -750,13 +750,15 @@ def run(switcher) -> int:
         import rumps  # lazy: optional dependency, imported only when launching
         import AppKit  # ships with rumps (pyobjc-framework-Cocoa), never fails alone
     except ImportError as e:
+        from csage.update_check import MENUBAR_SPEC
+
         # This module is import-safe without rumps by design, so the CLI's
         # guard around ``from csage.menubar import run`` can never see a
         # missing extra — the failure lands here at call time. Raise the
         # error type the CLI already renders cleanly instead of a traceback.
         raise ClaudeSwitchError(
             "Menu bar mode requires 'rumps'. "
-            "Install with: pip install 'csage[menubar]'"
+            f"Install with: pip install {MENUBAR_SPEC}"
         ) from e
 
     from csage import app_bundle

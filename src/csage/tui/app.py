@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 from functools import partial
+from typing import Callable
 
 from textual.app import App, SuspendNotSupported
 from textual.binding import Binding
@@ -104,6 +105,11 @@ class CsageApp(App):
         self.set_interval(self.POLL_INTERVAL_S, self._tick)
         self.set_interval(1.0, self._update_refresh_status)
         self._tick()
+
+    def notify(self, message: str, *, markup: bool = False, **kwargs) -> None:
+        """Markup off: toasts quote org names, aliases and error messages, whose
+        ``[...]`` would vanish as a style tag or crash the app."""
+        super().notify(message, markup=markup, **kwargs)
 
     # -- snapshot poll loop ---------------------------------------------------
 
@@ -320,7 +326,9 @@ class CsageApp(App):
             partial(self.switcher.set_account_disabled, number, target),
         )
 
-    def confirm_remove(self, number: str, email: str) -> None:
+    def confirm_remove(
+        self, number: str, email: str, then: Callable[[], object] | None = None
+    ) -> None:
         desktop_note = self.switcher.desktop_removal_note(number)
         self.push_screen(
             ConfirmModal(
@@ -330,11 +338,15 @@ class CsageApp(App):
                 title="Remove account",
                 yes_label="Remove",
             ),
-            partial(self._on_remove_confirm, number),
+            partial(self._on_remove_confirm, number, then),
         )
 
-    def _on_remove_confirm(self, number: str, confirmed: bool | None) -> None:
+    def _on_remove_confirm(
+        self, number: str, then: Callable[[], object] | None, confirmed: bool | None
+    ) -> None:
         if confirmed:
+            if then is not None:
+                then()
             self._start_action(
                 f"Remove account {number}",
                 partial(self.switcher.remove_account, number, assume_yes=True),

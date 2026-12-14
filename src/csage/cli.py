@@ -524,12 +524,14 @@ def _local_day(value: str) -> float:
 
     try:
         return datetime.strptime(value, "%Y-%m-%d").timestamp()
-    except ValueError:
+    except (ValueError, OverflowError, OSError):  # Windows: OSError before 1970
         raise argparse.ArgumentTypeError(f"not a date (YYYY-MM-DD): {value}") from None
 
 
 def _burn_command(argv: list[str]) -> None:
     """Handle `csage burn`: limits and all-time tokens for every account."""
+    import logging
+    import sqlite3
     import time
 
     from rich.console import Console
@@ -555,58 +557,79 @@ def _burn_command(argv: list[str]) -> None:
     history.add_argument("--unassign", action="store_true", help="undo every --assign")
     args = parser.parse_args(argv)
     days = min(max(args.days, 7), 90)
-    if (args.since or args.before) and not args.assign:
+    dated = args.since is not None or args.before is not None
+    if dated and args.assign is None:
         parser.error("--since and --before go with --assign")
-    if args.assign and args.unassign:
+    if args.assign is not None and args.unassign:
         parser.error("use --assign or --unassign, not both")
+    since = 0.0 if args.since is None else args.since
+    before = float("inf") if args.before is None else args.before
+    if since >= before:
+        parser.error("--since must be an earlier day than --before")
 
-    switcher = ClaudeAccountSwitcher()
+    def run() -> None:
+        switcher = ClaudeAccountSwitcher()
 
-    if args.assign or args.unassign:
-        burn.gather(switcher, days)  # bring the database up to date first
-        if args.unassign:
-            count, total = burn.unassign(switcher.backup_dir)
-            print(f"Moved {burn_view.compact(total)} tokens ({count:,} requests) back to unknown.")
+        if args.assign is not None or args.unassign:
+            burn.gather(switcher, days)  # bring the database up to date first
+            if args.unassign:
+                count, total = burn.unassign(switcher.backup_dir)
+                print(f"Moved {burn_view.compact(total)} tokens ({count:,} requests) back to unknown.")
+                return
+            record = ((switcher._get_sequence_data() or {}).get("accounts") or {}).get(args.assign)
+            if record is None:
+                parser.error(f"no account number {args.assign}; see csage list")
+            key = burn.account_key(record.get("email", ""), record.get("organizationUuid") or "")
+            count, total = burn.assign(switcher.backup_dir, key, since, before)
+            print(f"Assigned {burn_view.compact(total)} tokens ({count:,} requests) "
+                  f"to account {args.assign}, {record.get('email', '')}.")
+            if count:
+                print("Undo with:  csage burn --unassign")
             return
-        record = ((switcher._get_sequence_data() or {}).get("accounts") or {}).get(args.assign)
-        if record is None:
-            parser.error(f"no account number {args.assign}; see csage list")
-        key = burn.account_key(record.get("email", ""), record.get("organizationUuid") or "")
-        count, total = burn.assign(switcher.backup_dir, key, args.since or 0.0,
-                                   args.before or float("inf"))
-        print(f"Assigned {burn_view.compact(total)} tokens ({count:,} requests) "
-              f"to account {args.assign}, {record.get('email', '')}.")
-        if count:
-            print("Undo with:  csage burn --unassign")
-        return
 
-    if args.json:
-        summary, rows = burn.gather(switcher, days)
-        print(json.dumps({"schemaVersion": 1, "limits": rows, **summary}, indent=2))
-        return
+        if args.json:
+            summary, rows = burn.gather(switcher, days)
+            print(json.dumps({"schemaVersion": 1, "limits": rows, **summary}, indent=2))
+            return
 
-    console = Console(highlight=False)
+        console = Console(highlight=False)
 
-    def view():
-        summary, rows = burn.gather(switcher, days)
-        palette = Palette.LIGHT if printer.current_theme() == "light" else Palette.DARK
-        if console.color_system == "standard":
-            palette = Palette.BASIC
-        return burn_view.render(summary, rows, palette, console.width, time.time())
+        def view():
+            summary, rows = burn.gather(switcher, days)
+            palette = Palette.LIGHT if printer.current_theme() == "light" else Palette.DARK
+            if console.color_system == "standard":
+                palette = Palette.BASIC
+            return burn_view.render(summary, rows, palette, console.width, time.time())
 
-    if args.watch is None:
-        console.print(view())
-        return
-    interval = max(args.watch, 5.0)
+        if args.watch is None:
+            console.print(view())
+            return
+        interval = max(args.watch, 5.0)
+        frame = view()
+        try:
+            while True:
+                console.clear()
+                console.print(frame)
+                console.print(f"  refreshing every {interval:g}s, Ctrl-C to quit", style="dim")
+                time.sleep(interval)
+                try:
+                    frame = view()
+                except failures as e:
+                    # Keep watching with the last frame; the next read may work.
+                    logging.getLogger("csage").debug("burn refresh failed: %s", e)
+        except KeyboardInterrupt:
+            pass
+
+    # What a locked or damaged burn.db and the account store can raise.
+    failures = (ClaudeSwitchError, sqlite3.Error, OSError)
     try:
-        while True:
-            frame = view()
-            console.clear()
-            console.print(frame)
-            console.print(f"  refreshing every {interval:g}s, Ctrl-C to quit", style="dim")
-            time.sleep(interval)
+        run()
+    except failures as e:
+        error(f"Error: {e}")
+        sys.exit(1)
     except KeyboardInterrupt:
-        pass
+        print(f"\n{dimmed('Operation cancelled')}")
+        sys.exit(130)
 
 
 # Longest look-back `csage tokens --hours` accepts: the ledger keeps eight
@@ -1879,15 +1902,15 @@ def _menubar_extra_missing() -> str | None:
 
     if importlib.util.find_spec("rumps") is not None:
         return None
-    from csage.update_check import _detect_install_method
+    from csage.update_check import MENUBAR_SPEC, _detect_install_method
 
     method = _detect_install_method()
     if method == "uv":
-        remedy = "uv tool install --force 'csage[menubar]'"
+        remedy = f"uv tool install --force {MENUBAR_SPEC}"
     elif method == "pipx":
-        remedy = "pipx install --force 'csage[menubar]'"
+        remedy = f"pipx install --force {MENUBAR_SPEC}"
     else:
-        remedy = "pip install 'csage[menubar]'"
+        remedy = f"pip install {MENUBAR_SPEC}"
     return f"The menu bar needs the 'menubar' extra. Install it with: {remedy}"
 
 
@@ -2213,7 +2236,7 @@ Commands:
   %(prog)s watch                      dashboard, opened on the live watch page
   %(prog)s menubar                    macOS menu bar app, kept running by launchd
   %(prog)s menubar --service-status   is it running? does it start at login?
-  %(prog)s upgrade                    self-upgrade to latest
+  %(prog)s upgrade                    show how to upgrade
   %(prog)s purge                      remove all csage data
 
 Aliases: ls=list  rm=remove  update=upgrade""",
@@ -2267,7 +2290,7 @@ The original flag spellings (%(prog)s --switch, %(prog)s --list, ...) keep worki
         action="store_true",
         help=(
             "Emit machine-readable JSON to stdout (use with 'list', 'status', "
-            "or 'switch'). See README 'JSON output for scripting'."
+            "or 'switch'). See docs/json-output.md."
         ),
     )
     parser.add_argument(

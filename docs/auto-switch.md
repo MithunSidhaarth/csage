@@ -1,6 +1,6 @@
 # Automatic switching: the exact rules
 
-Reference for `csage auto`, and for the menu bar's auto-switch, which runs the same engine. Everyday use is in the [README](../README.md#automatic-switching).
+Reference for `csage auto`, and for the menu bar's auto-switch, which runs the same engine. Run `csage auto --help` for the flags.
 
 ## Strategies
 
@@ -25,7 +25,7 @@ One threshold compared against the busiest window forces the same number on wind
 
 ## Per-account threshold
 
-`csage threshold <num|email> <pct>` gives one account its own switch-away line (40–99.9) in place of the global one: auto-switch leaves that account when *its* line is reached and prefers candidates still under *theirs*, with ranking and the hysteresis margin counting room under each account's own line rather than raw headroom. Like the global threshold it is a switch-away line, not a hard cap — with nothing under its line, or the active account at its limit, it still lands somewhere rather than stall (`priority-consume-first` is the exception: it holds, see below). With a weekly line set, the override applies to the 5-hour window only. Accounts without one keep the global threshold. `csage threshold` alone lists the default and every override, `--unset` clears one, and the [TUI](../README.md#interactive-dashboard-tui) shows a `th 85%` badge.
+`csage threshold <num|email> <pct>` gives one account its own switch-away line (40–99.9) in place of the global one: auto-switch leaves that account when *its* line is reached and prefers candidates still under *theirs*, with ranking and the hysteresis margin counting room under each account's own line rather than raw headroom. Like the global threshold it is a switch-away line, not a hard cap — with nothing under its line, or the active account at its limit, it still lands somewhere rather than stall (`priority-consume-first` is the exception: it holds, see below). With a weekly line set, the override applies to the 5-hour window only. Accounts without one keep the global threshold. `csage threshold` alone lists the default and every override, `--unset` clears one, and the [dashboard](../README.md#dashboard) shows a `th 85%` badge.
 
 ## Account priority tiers
 
@@ -33,7 +33,7 @@ One threshold compared against the busiest window forces the same number on wind
 
 ## Holding an account out of rotation
 
-To hold an account out of rotation yourself — a work account you don't want touched, one you're resting — run `csage disable <num|email>`; `csage enable <num|email>` puts it back. Disabled accounts are skipped by auto-switch, bare `csage switch`, and the `best` / `next-available` strategies, but stay fully managed and remain a valid explicit `csage switch <num|email>` target. They show a `(disabled)` marker in `csage list`, in the [TUI](../README.md#interactive-dashboard-tui), and in the [menu bar](../README.md#menu-bar-macos) — both of which also let you toggle the state in place (TUI: menu → *Disable / enable account…*; menu bar: *Disable / enable account*).
+To hold an account out of rotation yourself — a work account you don't want touched, one you're resting — run `csage disable <num|email>`; `csage enable <num|email>` puts it back. Disabled accounts are skipped by auto-switch, bare `csage switch`, and the `best` / `next-available` strategies, but stay fully managed and remain a valid explicit `csage switch <num|email>` target. They show a `(disabled)` marker in `csage list`, in the [dashboard](../README.md#dashboard), and in the [menu bar](menubar.md) — both of which also let you toggle the state in place (TUI: menu → *Disable / enable account…*; menu bar: *Disable / enable account*).
 
 ## Per-model limits
 
@@ -81,4 +81,4 @@ For cron/systemd timers, `--once` reports the outcome in its exit code (`0` swit
 
 ## Defaults
 
-Defaults like the threshold and cooldown are configurable with `csage config set autoswitch.threshold 80` — flags override them (see [Configuration](../README.md#configuration)).
+Defaults like the threshold and cooldown are configurable with `csage config set autoswitch.threshold 80` — flags override them. `csage config` lists every setting.

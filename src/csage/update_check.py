@@ -153,6 +153,9 @@ def _restart_menubar_if_rebuilt(before: dict) -> None:
 
 
 REPO_URL = "https://github.com/MithunSidhaarth/csage"
+# The menu bar extra, by repository: csage is not on PyPI, so a bare
+# 'csage[menubar]' would not install this program.
+MENUBAR_SPEC = f"'csage[menubar] @ git+{REPO_URL}'"
 
 
 def check_for_update(current_version: str) -> str | None:
@@ -163,5 +166,6 @@ def check_for_update(current_version: str) -> str | None:
 def run_self_upgrade(current_version: str | None = None) -> int:
     """Print how to upgrade; return the exit status."""
     print("Upgrade csage from its repository:")
-    print(f"  uv tool install --force git+{REPO_URL}")
+    print(f"  uv tool install --force --reinstall git+{REPO_URL}")
+    print("Close any open csage window first.")
     return 0

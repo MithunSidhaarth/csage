@@ -6,6 +6,7 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import VerticalScroll
@@ -13,6 +14,7 @@ from textual.screen import Screen
 from textual.widgets import Footer, Static
 
 from csage import burn, burn_view
+from csage.tui import data as tui_data
 from csage.usage_bars import Palette
 
 if TYPE_CHECKING:
@@ -57,23 +59,29 @@ class BurnScreen(Screen):
         app = self.app
 
         def work() -> None:
-            try:
-                data = burn.gather(app.switcher)
-            except Exception as e:  # noqa: BLE001 - shown on the screen
-                logging.getLogger("csage").debug("burn view failed", exc_info=True)
-                app.call_from_thread(self._fail, str(e))
-                return
+            with tui_data.scan_turn() as wanted:
+                if not wanted:
+                    return
+                try:
+                    data = burn.gather(app.switcher)
+                except Exception as e:  # noqa: BLE001 - shown on the screen
+                    logging.getLogger("csage").debug("burn view failed", exc_info=True)
+                    app.call_from_thread(self._fail, str(e))
+                    return
             app.call_from_thread(self._show, data)
 
         self.run_worker(work, thread=True, group="burn-view", exclusive=True)
 
     def _show(self, data: tuple[dict, list]) -> None:
+        if not self.is_attached:
+            return  # left while the scan was running
         self._data = data
         self._draw()
 
     def _fail(self, message: str) -> None:
-        if self._data is None:
-            self.query_one("#burn-body", Static).update(f"Could not read tokens: {message}")
+        if self._data is None and self.is_attached:
+            # Text, not str: an error message may hold "[...]", which is markup.
+            self.query_one("#burn-body", Static).update(Text(f"Could not read tokens: {message}"))
 
     def _draw(self) -> None:
         if self._data is None:
