@@ -7,6 +7,7 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
+  <a href="#dashboard">Dashboard</a> ·
   <a href="#token-burn">Token burn</a> ·
   <a href="#switch-and-watch">Switch and watch</a> ·
   <a href="#commands">Commands</a>
@@ -26,6 +27,12 @@ uv tool install git+https://github.com/MithunSidhaarth/csage
 
 Needs Python 3.12+ (uv fetches it if missing) and Claude Code logged in. Don't have uv? [Install it first](https://docs.astral.sh/uv/getting-started/installation/).
 
+To update, close any open `csage` window and run:
+
+```bash
+uv tool install --force --reinstall git+https://github.com/MithunSidhaarth/csage
+```
+
 ## Quick start
 
 ```bash
@@ -33,6 +40,20 @@ csage add             # save the account you are logged in with
 csage login           # sign in to another one (use a private window)
 csage burn --watch    # limits and tokens for all of them, live
 ```
+
+## Dashboard
+
+Run `csage` on its own for everything in one place.
+
+<img src="assets/dashboard.png" width="760" alt="csage dashboard: both accounts with their usage bars above a menu with switch, watch, token burn and account options">
+
+| Key | Opens or does |
+|---|---|
+| `s` | Switch accounts |
+| `w` | Watch all accounts |
+| `b` | Token burn |
+| `esc` | Go back |
+| `q` | Quit |
 
 ## Token burn
 
@@ -47,8 +68,6 @@ csage burn --json       # for scripts
 - **Tokens** come from Claude Code's logs on this computer only. Use on claude.ai or another machine is not counted.
 - **History is kept for good** in `burn.db`, starting with whatever logs are still on disk at the first run.
 - Only numbers, model names, times and account identities are stored. No prompts or replies.
-
-It is also in the `csage` dashboard: choose **Token burn**, or press `b`.
 
 ### Tokens from before csage
 
@@ -84,6 +103,10 @@ csage watch     # s to switch, esc to go back, q to quit
 | Command | What it does |
 |---|---|
 | `csage` | Interactive dashboard |
+| `csage add` / `login` | Save the current login, or sign in to another |
+| `csage burn` | Limits and all-time tokens for every account |
+| `csage burn --assign NUM` | Credit earlier history to an account |
+| `csage watch` | Live view of every account |
 | `csage list` | Every account with usage and reset times |
 | `csage status` | The current account |
 | `csage switch [NUM\|EMAIL\|ALIAS]` | Switch account, or rotate to the next |
