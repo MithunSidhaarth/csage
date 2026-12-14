@@ -249,7 +249,7 @@ def _months(summary: dict, palette: Palette, width: int) -> Panel:
             (f"{name:<10}", palette.muted),
             bar(total / peak * 100, room, palette.accent, palette.track),
             (f"{compact(total):>10}", "bold")))
-    return Panel(Group(*lines), title=Text("by month", style="bold"), title_align="left",
+    return Panel(Group(*lines), title=Text("by month", style=f"bold {palette.foreground}"), title_align="left",
                  box=box.ROUNDED, border_style=palette.track, padding=(0, 2), width=width)
 
 
