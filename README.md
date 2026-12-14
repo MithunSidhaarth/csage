@@ -48,6 +48,21 @@ csage burn --json       # for scripts
 - **History is kept for good** in `burn.db`, starting with whatever logs are still on disk at the first run.
 - Only numbers, model names, times and account identities are stored. No prompts or replies.
 
+It is also in the `csage` dashboard: choose **Token burn**, or press `b`.
+
+### Tokens from before csage
+
+Older tokens show up on the first run. A session is credited to an account when its log names that account. The rest appear as **earlier history, account unknown**, because the logs don't say who paid. If you know, say so:
+
+```bash
+csage burn --assign 1                      # all of it was account 1
+csage burn --assign 2 --before 2026-11-01  # or split it by date
+csage burn --assign 1 --since 2026-11-01
+csage burn --unassign                      # undo
+```
+
+Logs that Claude Code had already deleted cannot be recovered.
+
 ## Switch and watch
 
 Every account gets a card with its limits and the tokens it has burnt. `csage list` looks the same as the output of `switch`.

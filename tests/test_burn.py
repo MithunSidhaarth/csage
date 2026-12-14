@@ -99,3 +99,34 @@ def test_slot_totals_feed_the_account_cards(temp_home, tmp_path):
 
     assert burn.slot_totals(Switcher()) == {"1": {"today": 361, "month": 361, "all": 361}}
     assert burn.slot_totals(object()) == {}
+
+
+def test_an_account_added_later_gets_its_old_sessions(temp_home, tmp_path):
+    now = datetime.now(timezone.utc)
+    _transcript(temp_home, "s1", "m1", now - timedelta(days=60), "ub")
+    accounts = _accounts(now - timedelta(days=1))
+
+    burn.collect(tmp_path, {"1": accounts["1"]}, "1")
+    assert list(burn.summarise(tmp_path)["accounts"]) == [burn.UNKNOWN]
+    burn.collect(tmp_path, accounts, "1")
+
+    assert list(burn.summarise(tmp_path)["accounts"]) == [burn.account_key("b@x.com", "")]
+
+
+def test_unknown_history_can_be_assigned_and_undone(temp_home, tmp_path):
+    now = datetime.now(timezone.utc)
+    _transcript(temp_home, "s1", "m1", now - timedelta(days=60), "stranger")
+    _transcript(temp_home, "s2", "m2", now - timedelta(days=50), "stranger")
+    accounts = _accounts(now)
+    burn.collect(tmp_path, accounts, "1")
+    key = burn.account_key("b@x.com", "")
+
+    cut = (now - timedelta(days=55)).timestamp()
+    assert burn.assign(tmp_path, key, before=cut) == (1, 361)
+    burn.collect(tmp_path, accounts, "1")  # a later read keeps the choice
+
+    split = burn.summarise(tmp_path)["accounts"]
+    assert split[key]["all"]["total"] == 361 and split[key]["assigned"] == 361
+    assert split[burn.UNKNOWN]["all"]["total"] == 361
+    assert burn.unassign(tmp_path) == (1, 361)
+    assert list(burn.summarise(tmp_path)["accounts"]) == [burn.UNKNOWN]

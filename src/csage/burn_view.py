@@ -174,7 +174,8 @@ def _limit_line(label: str, window: dict, palette: Palette, width: int, stale: b
 
 
 def _card(title: Text, badge: Text, color: str, account: dict | None, usage: dict | None,
-          stale: bool, note: str, share: float, palette: Palette, width: int) -> Panel:
+          stale: bool, note: str, share: float, palette: Palette, width: int,
+          hint: str = "") -> Panel:
     inner = width - 6
     lines: list[Text] = []
     if usage:
@@ -203,6 +204,11 @@ def _card(title: Text, badge: Text, color: str, account: dict | None, usage: dic
             (("in", "input"), ("out", "output"), ("cache read", "cache_read"), ("write", "cache_write"))
         ), style=palette.muted)
         lines.append(detail)
+        if account.get("assigned"):
+            lines.append(Text(f"includes {compact(account['assigned'])} you assigned",
+                              style=palette.muted))
+    if hint:
+        lines.append(Text(hint, style=palette.accent))
     return Panel(Group(*lines), title=title, title_align="left", subtitle=badge,
                  subtitle_align="right", box=box.ROUNDED, border_style=color,
                  padding=(0, 2), width=width)
@@ -237,9 +243,11 @@ def render(summary: dict, rows: list[dict], palette: Palette, width: int, now: f
     for key, account in summary["accounts"].items():
         if key in seen:
             continue
-        name = "not tied to an account" if key == UNKNOWN else f"{key.split('|')[0]} (removed)"
+        name = "earlier history, account unknown" if key == UNKNOWN else f"{key.split('|')[0]} (removed)"
+        hint = "yours? credit it:  csage burn --assign NUM" if key == UNKNOWN and rows else ""
         parts.append(_card(Text(f"○ {name}", style=palette.muted), Text(), palette.muted, account,
-                           None, False, "", account["all"]["total"] / everything * 100, palette, width))
+                           None, False, "", account["all"]["total"] / everything * 100, palette, width,
+                           hint))
     if not rows:
         parts.append(Text("  No accounts yet. Add the current login with:  csage add", style=palette.accent))
     models = "   ".join(f"{short_model(m)} {n / everything * 100:.0f}%" for m, n in list(summary["models"].items())[:4])

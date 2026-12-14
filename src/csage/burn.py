@@ -9,7 +9,9 @@ removing a slot does not move history).
 Only numbers, model ids, timestamps and account identities are stored, never
 prompt or reply text. Counts cover Claude Code on this computer only. Claude
 Code deletes old transcripts itself (``cleanupPeriodDays``), so history
-starts with whatever still exists on the first run.
+starts with whatever still exists on the first run. Requests from before an account was added are credited only when
+the transcript names it; the rest stay unknown until you assign them
+(``csage burn --assign``).
 """
 
 from __future__ import annotations
@@ -47,6 +49,10 @@ def _connect(path: Path) -> sqlite3.Connection:
             "account TEXT, model TEXT, input INTEGER, cache_read INTEGER, "
             "cache_write INTEGER, output INTEGER)"
         )
+        db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        columns = [row[1] for row in db.execute("PRAGMA table_info(requests)")]
+        if "claimed" not in columns:  # 1: the user assigned it by hand
+            db.execute("ALTER TABLE requests ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0")
     finally:
         os.umask(old)
     return db
@@ -61,10 +67,14 @@ def _request_id(request) -> str:
 
 def _store(db: sqlite3.Connection, ledger: tokens.Ledger, account_of) -> None:
     db.executemany(
-        "INSERT INTO requests VALUES (?,?,?,?,?,?,?,?) "
+        "INSERT INTO requests (id, ts, account, model, input, cache_read, "
+        "cache_write, output) VALUES (?,?,?,?,?,?,?,?) "
         "ON CONFLICT(id) DO UPDATE SET "
         "output = max(output, excluded.output), "
-        "account = CASE WHEN account = '' THEN excluded.account ELSE account END",
+        # What a transcript shows outranks what was assigned by hand.
+        "account = CASE WHEN account = '' OR (claimed = 1 AND excluded.account != '') "
+        "THEN excluded.account ELSE account END, "
+        "claimed = CASE WHEN excluded.account != '' THEN 0 ELSE claimed END",
         [
             (
                 _request_id(r), r.ts, account_of(r), r.model or "?",
@@ -88,9 +98,6 @@ def collect(backup_dir: Path, accounts: dict, current: str | None) -> None:
     ``accounts`` is ``{slot: record}`` as stored in the sequence file.
     """
     db_path = backup_dir / DB_NAME
-    first_run = not db_path.exists()
-    retention = float("inf") if first_run else _PARSE_RETENTION_S
-
     by_slot: dict[str, str] = {}
     logins: dict[tuple[str, str], str] = {}
     added: list[float] = []
@@ -105,7 +112,18 @@ def collect(backup_dir: Path, accounts: dict, current: str | None) -> None:
     # Before the first account was added there is no switch log to go by.
     tracked_since = min(added, default=float("inf"))
 
+    known = "\n".join(sorted(
+        f"{uuid}|{by_slot[slot]}" for (uuid, _org), slot in logins.items()))
     with closing(_connect(db_path)) as db, db:
+        # A new account may own old sessions, so read every transcript again.
+        seen = db.execute("SELECT value FROM meta WHERE key = 'logins'").fetchone()
+        rescan = seen is None or seen[0] != known
+        if rescan:
+            for cache in (backup_dir / "cache").glob("burn_ledger*.json"):
+                cache.unlink(missing_ok=True)
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('logins', ?)", (known,))
+        retention = float("inf") if rescan else _PARSE_RETENTION_S
+
         ledger = tokens.Ledger(
             backup_dir, cache_name="burn_ledger.json", retention_s=retention
         )
@@ -138,6 +156,32 @@ def collect(backup_dir: Path, accounts: dict, current: str | None) -> None:
             _store(db, isolated, lambda _request: own)
 
 
+def assign(backup_dir: Path, account: str, since: float = 0.0,
+           before: float = float("inf")) -> tuple[int, int]:
+    """Credit unknown requests in ``[since, before)`` to ``account``.
+
+    Returns ``(requests, tokens)`` moved.
+    """
+    return _move(backup_dir, "account = ? AND ts >= ? AND ts < ?",
+                 (UNKNOWN, since, before), account, 1)
+
+
+def unassign(backup_dir: Path) -> tuple[int, int]:
+    """Undo every :func:`assign`."""
+    return _move(backup_dir, "claimed = ?", (1,), UNKNOWN, 0)
+
+
+def _move(backup_dir: Path, where: str, args: tuple, account: str,
+          claimed: int) -> tuple[int, int]:
+    with closing(_connect(backup_dir / DB_NAME)) as db, db:
+        count, total = db.execute(
+            "SELECT count(*), total(input + cache_read + cache_write + output) "
+            f"FROM requests WHERE {where}", args).fetchone()
+        db.execute(f"UPDATE requests SET account = ?, claimed = ? WHERE {where}",
+                   (account, claimed, *args))
+    return count, int(total)
+
+
 def _empty() -> dict:
     return {name: 0 for name in FIELDS} | {"total": 0, "calls": 0}
 
@@ -163,14 +207,17 @@ def summarise(backup_dir: Path, days: int = 30, now: float | None = None) -> dic
     if path.exists():
         with closing(_connect(path)) as db:
             rows = db.execute(
-                "SELECT ts, account, model, input, cache_read, cache_write, output "
+                "SELECT ts, account, claimed, model, input, cache_read, "
+                "cache_write, output "
                 "FROM requests"
             ).fetchall()
-    for ts, account, model, *counts in rows:
+    for ts, account, claimed, model, *counts in rows:
         row = accounts.setdefault(
-            account, {span: _empty() for span in since} | {"daily": [0] * days}
+            account,
+            {span: _empty() for span in since} | {"daily": [0] * days, "assigned": 0},
         )
         total = sum(counts)
+        row["assigned"] += total if claimed else 0
         first_ts = ts if first_ts is None else min(first_ts, ts)
         models[model] = models.get(model, 0) + total
         for span, start in since.items():
@@ -197,6 +244,15 @@ def summarise(backup_dir: Path, days: int = 30, now: float | None = None) -> dic
         "models": dict(sorted(models.items(), key=lambda kv: -kv[1])),
         "firstSeen": first_ts,
     }
+
+
+def gather(switcher, days: int = 42) -> tuple[dict, list]:
+    """``(summary, account rows)``: what the burn view draws."""
+    rows = switcher.list_accounts(json_output=True)["accounts"]
+    data = switcher._get_sequence_data() or {}
+    collect(switcher.backup_dir, data.get("accounts") or {},
+            switcher.current_account_number())
+    return summarise(switcher.backup_dir, days), rows
 
 
 def slot_totals(switcher) -> dict[str, dict[str, int]]:

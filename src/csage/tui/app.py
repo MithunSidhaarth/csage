@@ -22,6 +22,7 @@ from csage.models import AccountSnapshot, AccountsSnapshot, org_tag_shown
 from csage.snapshot_source import account_identity
 from csage.settings import load_settings, load_ui_settings, set_setting
 from csage.switcher import ClaudeAccountSwitcher
+from csage.tui.burnview import BurnScreen
 from csage.tui.autoview import AutoScreen
 from csage.tui.dashboard import DashboardScreen, WatchScreen
 from csage.tui.data import ActionResult, SnapshotSource, format_duration, run_action
@@ -446,6 +447,10 @@ class CsageApp(App):
         if isinstance(self.screen, AutoScreen):
             return
         self.push_screen(AutoScreen())
+
+    def action_open_burn(self) -> None:
+        if not isinstance(self.screen, BurnScreen):
+            self.push_screen(BurnScreen())
 
     def action_open_watch(self) -> None:
         if isinstance(self.screen, WatchScreen):

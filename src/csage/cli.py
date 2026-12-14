@@ -518,6 +518,16 @@ def _unmap_command(argv: list[str]) -> None:
         sys.exit(130)
 
 
+def _local_day(value: str) -> float:
+    """``YYYY-MM-DD`` as the timestamp of that day's local midnight."""
+    from datetime import datetime
+
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").timestamp()
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a date (YYYY-MM-DD): {value}") from None
+
+
 def _burn_command(argv: list[str]) -> None:
     """Handle `csage burn`: limits and all-time tokens for every account."""
     import time
@@ -535,27 +545,50 @@ def _burn_command(argv: list[str]) -> None:
                         help="keep the view open and refresh it (default every 30s)")
     parser.add_argument("--days", type=int, default=42, help="days in the chart (default 42)")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
+    history = parser.add_argument_group(
+        "earlier history", "tokens whose account the transcripts do not name")
+    history.add_argument("--assign", metavar="NUM", help="credit them to account NUM")
+    history.add_argument("--since", type=_local_day, metavar="YYYY-MM-DD",
+                         help="with --assign: only from this day on")
+    history.add_argument("--before", type=_local_day, metavar="YYYY-MM-DD",
+                         help="with --assign: only before this day")
+    history.add_argument("--unassign", action="store_true", help="undo every --assign")
     args = parser.parse_args(argv)
     days = min(max(args.days, 7), 90)
+    if (args.since or args.before) and not args.assign:
+        parser.error("--since and --before go with --assign")
+    if args.assign and args.unassign:
+        parser.error("use --assign or --unassign, not both")
 
     switcher = ClaudeAccountSwitcher()
 
-    def gather() -> tuple[dict, list]:
-        payload = switcher.list_accounts(json_output=True)
-        data = switcher._get_sequence_data() or {}
-        burn.collect(switcher.backup_dir, data.get("accounts") or {},
-                     switcher.current_account_number())
-        return burn.summarise(switcher.backup_dir, days), payload["accounts"]
+    if args.assign or args.unassign:
+        burn.gather(switcher, days)  # bring the database up to date first
+        if args.unassign:
+            count, total = burn.unassign(switcher.backup_dir)
+            print(f"Moved {burn_view.compact(total)} tokens ({count:,} requests) back to unknown.")
+            return
+        record = ((switcher._get_sequence_data() or {}).get("accounts") or {}).get(args.assign)
+        if record is None:
+            parser.error(f"no account number {args.assign}; see csage list")
+        key = burn.account_key(record.get("email", ""), record.get("organizationUuid") or "")
+        count, total = burn.assign(switcher.backup_dir, key, args.since or 0.0,
+                                   args.before or float("inf"))
+        print(f"Assigned {burn_view.compact(total)} tokens ({count:,} requests) "
+              f"to account {args.assign}, {record.get('email', '')}.")
+        if count:
+            print("Undo with:  csage burn --unassign")
+        return
 
     if args.json:
-        summary, rows = gather()
+        summary, rows = burn.gather(switcher, days)
         print(json.dumps({"schemaVersion": 1, "limits": rows, **summary}, indent=2))
         return
 
     console = Console(highlight=False)
 
     def view():
-        summary, rows = gather()
+        summary, rows = burn.gather(switcher, days)
         palette = Palette.LIGHT if printer.current_theme() == "light" else Palette.DARK
         if console.color_system == "standard":
             palette = Palette.BASIC

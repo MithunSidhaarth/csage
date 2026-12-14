@@ -224,3 +224,8 @@ ConfirmModal, AddTokenModal, OutputModal {
 AddTokenModal Input {
     margin-bottom: 1;
 }
+
+#burn-scroll {
+    padding: 1 2 0 2;
+    scrollbar-size-vertical: 1;
+}

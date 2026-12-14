@@ -916,6 +916,7 @@ class TestDashboard:
             assert ids == [
                 "switch",
                 "watch",
+                "burn",
                 "auto",
                 "add-menu",
                 "disable-menu",
@@ -923,8 +924,8 @@ class TestDashboard:
                 "theme-menu",
                 "quit",
             ]
-            # nest into Add (index 3), then back out with escape
-            await pilot.press("down", "down", "down", "enter")
+            # nest into Add (index 4), then back out with escape
+            await pilot.press("down", "down", "down", "down", "enter")
             await pilot.pause()
             ids = [item.action_id for item in menu.query(MenuItem)]
             assert ids == ["add-signin", "add-login", "add-token", "back"]
@@ -2077,3 +2078,22 @@ class TestWeeklyTick:
         assert with_weekly["Fable"] == with_weekly["7d"]
         without = ticks(threshold=85.0)
         assert without["5h"] == without["7d"] == without["Fable"] == with_weekly["5h"]
+
+
+@pytest.mark.asyncio
+class TestBurnScreen:
+    async def test_menu_opens_token_burn_and_escape_returns(self, tmp_path):
+        from csage.tui.burnview import BurnScreen
+
+        fake = FakeSwitcher([make_account("1", active=True)], tmp_path)
+        app = make_app(fake)
+        async with app.run_test(size=(100, 40)) as pilot:
+            await settle(pilot)
+            await menu_select(pilot, "burn")
+            assert isinstance(app.screen, BurnScreen)
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, BurnScreen)
+            await pilot.press("b")
+            await pilot.pause()
+            assert isinstance(app.screen, BurnScreen)

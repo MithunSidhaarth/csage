@@ -6,6 +6,7 @@ account-targeted opens a context of its own:
 
 - ``s`` / menu "Switch account" → :class:`SwitchScreen` — every account
   full-size, Enter switches, pops back.
+- ``b`` / menu "Token burn" → ``burnview.BurnScreen``.
 - ``w`` / menu "Watch accounts" / ``csage watch`` → :class:`WatchScreen` —
   the same full cards but read-only: a live monitor. ``s`` arms selection
   (cursor appears on the active account), Enter switches and *stays
@@ -50,6 +51,7 @@ class DashboardScreen(Screen):
     BINDINGS = [
         Binding("s", "open_switch", "Switch accounts"),
         Binding("w", "app.open_watch", "Watch"),
+        Binding("b", "app.open_burn", "Burn"),
         Binding("escape,left", "menu_back", "Back", show=False),
         Binding("q", "app.quit", "Quit"),
         # Power shortcuts; the menu is the discoverable path.
@@ -84,6 +86,7 @@ class DashboardScreen(Screen):
         return [
             ("Switch account…", "switch"),
             ("Watch accounts", "watch"),
+            ("Token burn", "burn"),
             ("Auto-switch view", "auto"),
             ("Add account…", "add-menu"),
             ("Disable / enable account…", "disable-menu"),
@@ -169,6 +172,7 @@ class DashboardScreen(Screen):
         actions: dict[str, Callable[[], None]] = {
             "switch": self.action_open_switch,
             "watch": app.action_open_watch,
+            "burn": app.action_open_burn,
             "auto": app.action_open_auto,
             "add-signin": app.action_add_signin,
             "add-login": app.action_add_current,
@@ -372,6 +376,7 @@ class WatchScreen(AccountListScreen):
         Binding("s", "toggle_select", "Switch"),
         Binding("enter", "select_highlighted", "Confirm", priority=True),
         Binding("f", "app.refresh_full", "Refresh", show=False),
+        Binding("b", "app.open_burn", "Burn"),
         Binding("escape", "back", "Back"),
         Binding("q", "app.quit", "Quit"),
         Binding("down,j", "nav_down", show=False),
