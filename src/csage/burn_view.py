@@ -214,12 +214,30 @@ def _card(title: Text, badge: Text, color: str, account: dict | None, usage: dic
                  padding=(0, 2), width=width)
 
 
+def _months(summary: dict, palette: Palette, width: int) -> Panel:
+    """Every month on record, however far back: the daily chart stops short."""
+    months = list(summary["months"].items())[-12:]
+    peak = max(total for _, total in months) or 1
+    room = width - 6 - 20  # borders, the month and the number
+    lines = []
+    for month, total in months:
+        name = datetime.strptime(month, "%Y-%m").strftime("%b %Y")
+        lines.append(Text.assemble(
+            (f"{name:<10}", palette.muted),
+            bar(total / peak * 100, room, palette.accent, palette.track),
+            (f"{compact(total):>10}", "bold")))
+    return Panel(Group(*lines), title=Text("by month", style="bold"), title_align="left",
+                 box=box.ROUNDED, border_style=palette.track, padding=(0, 2), width=width)
+
+
 def render(summary: dict, rows: list[dict], palette: Palette, width: int, now: float) -> Group:
     """``rows`` are the accounts of ``csage list --json``."""
     width = max(60, min(width, 92))
     series = SERIES["light" if palette is Palette.LIGHT else "dark"]
     everything = summary["total"]["all"]["total"] or 1
     parts: list = [_header(summary, palette, width, now), _daily(summary, palette, width)]
+    if summary["months"]:
+        parts.append(_months(summary, palette, width))
     seen = set()
     for i, row in enumerate(rows):
         key = account_key(row["email"], row.get("organizationUuid", ""))

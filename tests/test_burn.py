@@ -130,3 +130,32 @@ def test_unknown_history_can_be_assigned_and_undone(temp_home, tmp_path):
     assert split[burn.UNKNOWN]["all"]["total"] == 361
     assert burn.unassign(tmp_path) == (1, 361)
     assert list(burn.summarise(tmp_path)["accounts"]) == [burn.UNKNOWN]
+
+
+def test_months_reach_further_back_than_the_daily_chart(temp_home, tmp_path):
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(days=100)
+    _transcript(temp_home, "s1", "m1", old, "ua")
+    _transcript(temp_home, "s2", "m2", now, "ua")
+    burn.collect(tmp_path, _accounts(now), "1")
+    summary = burn.summarise(tmp_path, 42)
+
+    month = old.astimezone().strftime("%Y-%m")
+    assert summary["months"][month] == 361 and sum(summary["months"].values()) == 722
+    out = io.StringIO()
+    Console(file=out, width=80, color_system=None).print(
+        burn_view.render(summary, [], Palette.DARK, 80, now.timestamp()))
+    assert old.astimezone().strftime("%b %Y") in out.getvalue()
+
+
+def test_months_include_unknown_history_and_quiet_months(temp_home, tmp_path):
+    when = datetime(2026, 8, 22, 12, tzinfo=timezone.utc)
+    _transcript(temp_home, "s1", "m1", when, "stranger")
+    _transcript(temp_home, "s2", "m2", when.replace(month=11), "stranger")
+    # Both accounts were added long after these requests were made.
+    burn.collect(tmp_path, _accounts(when.replace(month=12)), "1")
+
+    summary = burn.summarise(tmp_path)
+
+    assert list(summary["accounts"]) == [burn.UNKNOWN]
+    assert summary["months"] == {"2026-08": 361, "2026-09": 0, "2026-10": 0, "2026-11": 361}

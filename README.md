@@ -66,6 +66,7 @@ csage burn --json       # for scripts
 
 - **Limits** (5-hour and weekly) come from Anthropic and cover your whole account.
 - **Tokens** come from Claude Code's logs on this computer only. Use on claude.ai or another machine is not counted.
+- **By month** shows every month on record, further back than the daily chart.
 - **History is kept for good** in `burn.db`, starting with whatever logs are still on disk at the first run.
 - Only numbers, model names, times and account identities are stored. No prompts or replies.
 

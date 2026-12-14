@@ -201,6 +201,7 @@ def summarise(backup_dir: Path, days: int = 30, now: float | None = None) -> dic
     }
     accounts: dict[str, dict] = {}
     models: dict[str, int] = {}
+    months: dict[str, int] = {}
     first_ts = None
     path = backup_dir / DB_NAME
     rows = []
@@ -227,10 +228,17 @@ def summarise(backup_dir: Path, days: int = 30, now: float | None = None) -> dic
                     bucket[name] += value
                 bucket["total"] += total
                 bucket["calls"] += 1
-        index = day_index.get(datetime.fromtimestamp(ts).date().isoformat())
+        day = datetime.fromtimestamp(ts).date().isoformat()
+        months[day[:7]] = months.get(day[:7], 0) + total
+        index = day_index.get(day)
         if index is not None:
             row["daily"][index] += total
 
+    if months:  # a quiet month still gets its row
+        year, month = map(int, min(months).split("-"))
+        while (key := f"{year}-{month:02d}") < max(months):
+            months.setdefault(key, 0)
+            year, month = (year, month + 1) if month < 12 else (year + 1, 1)
     grand = {span: _empty() for span in since}
     for row in accounts.values():
         for span in since:
@@ -241,6 +249,7 @@ def summarise(backup_dir: Path, days: int = 30, now: float | None = None) -> dic
         "total": grand,
         "days": [d.isoformat() for d in calendar],
         "daily": [sum(r["daily"][i] for r in accounts.values()) for i in range(days)],
+        "months": dict(sorted(months.items())),
         "models": dict(sorted(models.items(), key=lambda kv: -kv[1])),
         "firstSeen": first_ts,
     }
